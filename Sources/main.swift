@@ -6,6 +6,8 @@ import IOKit.hid
 
 let kbSocketPath = "/var/run/kblock.sock"
 let autoKey = "autoMinutes"
+let noExternalKey = "noExternalMinutes"
+let noExternalDefaultMinutes = 5
 let noExternalWarnKey = "skipNoExternalWarning"
 let installedHelperPath = "/Library/PrivilegedHelperTools/com.kblock.helper"
 
@@ -117,6 +119,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var actionItem: NSMenuItem!
     private var autoItem: NSMenuItem!
     private var autoSubmenu: NSMenu!
+    private var noExternalItem: NSMenuItem!
+    private var noExternalSubmenu: NSMenu!
     private var uninstallItem: NSMenuItem!
 
     private var timer: Timer?
@@ -125,6 +129,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let d = UserDefaults.standard
         if d.object(forKey: autoKey) == nil { return 0 }   // 默认不自动恢复
         return d.integer(forKey: autoKey)
+    }()
+
+    /// 没有外接键盘时的兜底时限（分钟，默认 5）。让这种屏蔽一定是"临时"的：
+    /// 即使鼠标/触控板也失灵，到点助手也会自己释放内置键盘。
+    private var noExternalMinutes: Int = {
+        let d = UserDefaults.standard
+        if d.object(forKey: noExternalKey) == nil { return noExternalDefaultMinutes }
+        return d.integer(forKey: noExternalKey)
     }()
 
     private lazy var bundleHelperHash: String? = {
@@ -139,6 +151,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let autoChoices: [(String, Int)] = [
         ("5 分钟", 5), ("10 分钟", 10), ("15 分钟", 15),
         ("30 分钟", 30), ("60 分钟", 60), ("关闭", 0),
+    ]
+
+    private let noExternalChoices: [(String, Int)] = [
+        ("3 分钟", 3), ("5 分钟", 5), ("10 分钟", 10),
+        ("15 分钟", 15), ("30 分钟", 30),
     ]
 
     // MARK: 生命周期
@@ -309,7 +326,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if externalNames.isEmpty {
             deviceLine.title = blocked
                 ? "外接键盘：未检测到"
-                : "外接键盘：未检测到（屏蔽后只能用鼠标/触控板恢复）"
+                : "外接键盘：未检测到（屏蔽限时 \(noExternalMinutes) 分钟，可用鼠标恢复）"
         } else if externalNames.count == 1 {
             deviceLine.title = "外接键盘：\(externalNames[0])"
         } else {
@@ -401,6 +418,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         autoItem.submenu = autoSubmenu
         menu.addItem(autoItem)
 
+        noExternalItem = NSMenuItem(title: "无外接键盘时：5 分钟", action: nil, keyEquivalent: "")
+        noExternalSubmenu = NSMenu()
+        for (title, minutes) in noExternalChoices {
+            let item = NSMenuItem(title: title, action: #selector(chooseNoExternal(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = minutes
+            noExternalSubmenu.addItem(item)
+        }
+        noExternalItem.submenu = noExternalSubmenu
+        menu.addItem(noExternalItem)
+
         menu.addItem(.separator())
 
         // 按住 ⌥ 才显示
@@ -415,6 +443,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         statusItem.menu = menu
         updateAutoCheckmarks()
+        updateNoExternalCheckmarks()
     }
 
     func menuWillOpen(_ menu: NSMenu) {
@@ -428,6 +457,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.state = (item.tag == autoMinutes) ? .on : .off
         }
         autoItem.title = autoMinutes == 0 ? "自动恢复：关闭" : "自动恢复：\(autoMinutes) 分钟"
+    }
+
+    private func updateNoExternalCheckmarks() {
+        for item in noExternalSubmenu.items {
+            item.state = (item.tag == noExternalMinutes) ? .on : .off
+        }
+        noExternalItem.title = "无外接键盘时：\(noExternalMinutes) 分钟"
     }
 
     // MARK: 主按钮
@@ -447,15 +483,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func blockNow() {
-        // 没有外接键盘也允许屏蔽；先说明后果，之后用鼠标/触控板点菜单即可恢复
-        let hasExternal = !connectedKeyboards().filter { !$0.builtIn }.isEmpty
+        // 没有外接键盘也允许屏蔽，但一定带兜底时限，保证这次屏蔽是"临时"的
+        let hasExternal = hasExternalKeyboard()
         if !hasExternal,
            !UserDefaults.standard.bool(forKey: noExternalWarnKey),
            !confirmBlockWithoutExternal() {
             return
         }
 
-        guard let resp = request(blockCommand()) else {
+        let plan = effectiveBlock()
+        guard let resp = request(plan.command) else {
             lastFailure = .other("后台助手没有响应")
             showNotice("后台助手没有响应")
             refresh()
@@ -473,7 +510,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             lastFailure = .none
             if !hasExternal {
-                showNotice("已屏蔽内置键盘：用鼠标或触控板点菜单恢复")
+                showNotice(plan.ttl > 0
+                    ? "已屏蔽内置键盘：\(plan.ttl / 60) 分钟后自动恢复，也可用鼠标点菜单立即恢复"
+                    : "已屏蔽内置键盘：用鼠标或触控板点菜单恢复")
             }
         }
         refresh()
@@ -485,7 +524,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         a.messageText = "没有检测到外接键盘"
         a.informativeText = """
         屏蔽后内置键盘完全无响应，只能用鼠标或触控板点菜单栏的 KBLock 图标恢复。
-        锁屏、睡眠、合盖、切换用户时仍会自动恢复。
+        本次最多 \(noExternalMinutes) 分钟后自动恢复；锁屏、睡眠、合盖、切换用户时也会恢复。
         """
         a.addButton(withTitle: "继续屏蔽")
         a.addButton(withTitle: "取消")
@@ -499,8 +538,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return ok
     }
 
-    private func blockCommand() -> String {
-        autoMinutes > 0 ? "block \(autoMinutes * 60)" : "block"
+    private func hasExternalKeyboard() -> Bool {
+        !connectedKeyboards().filter { !$0.builtIn }.isEmpty
+    }
+
+    /// 下发给助手的 block 命令。没有外接键盘时一定带时限：与「自动恢复」取较紧的一个。
+    /// 即使鼠标 / 触控板也失灵，最多等到时限，助手就会自己释放内置键盘。
+    private func effectiveBlock() -> (command: String, ttl: Int) {
+        var ttl = autoMinutes * 60
+        if !hasExternalKeyboard() {
+            let cap = noExternalMinutes * 60
+            ttl = ttl == 0 ? cap : min(ttl, cap)
+        }
+        return (ttl > 0 ? "block \(ttl)" : "block", ttl)
     }
 
     // MARK: 修复
@@ -527,7 +577,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func restoreBlockIfNeeded(_ wasBlocked: Bool) {
         guard wasBlocked else { return }
-        _ = request(blockCommand())
+        _ = request(effectiveBlock().command)
     }
 
     /// 打开输入监控设置 → 用户勾选 → 确认后重启助手
@@ -605,6 +655,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         autoMinutes = sender.tag
         UserDefaults.standard.set(autoMinutes, forKey: autoKey)
         updateAutoCheckmarks()
+        refresh()
+    }
+
+    @objc private func chooseNoExternal(_ sender: NSMenuItem) {
+        noExternalMinutes = sender.tag
+        UserDefaults.standard.set(noExternalMinutes, forKey: noExternalKey)
+        updateNoExternalCheckmarks()
         refresh()
     }
 
