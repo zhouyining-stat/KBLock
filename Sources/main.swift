@@ -1,6 +1,7 @@
 // KBLock — 菜单栏小应用：屏蔽/恢复 Mac 内置键盘，蓝牙或外接键盘照常使用。
 import AppKit
 import CryptoKit
+import Security
 import IOKit
 import IOKit.hid
 
@@ -20,6 +21,19 @@ func shQuote(_ s: String) -> String {
 func fileHash(_ path: String) -> String? {
     guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return nil }
     return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+}
+
+/// 代码签名哈希（cdhash）。用了固定签名身份后，重新签名只改变文件字节里的时间戳，
+/// cdhash 不变 —— 所以判断助手是否过期必须比 cdhash，不能比文件 sha256。
+func codeHash(_ path: String) -> String? {
+    var staticCode: SecStaticCode?
+    guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &staticCode) == errSecSuccess,
+          let code = staticCode else { return nil }
+    var info: CFDictionary?
+    guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+          let dict = info as? [String: Any],
+          let unique = dict[kSecCodeInfoUnique as String] as? Data else { return nil }
+    return unique.map { String(format: "%02x", $0) }.joined()
 }
 
 /// 与后台助手通信，返回解析后的 JSON；助手没装/没起来时返回 nil。
@@ -141,7 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private lazy var bundleHelperHash: String? = {
         guard let path = Bundle.main.path(forResource: "kblock-helper", ofType: nil) else { return nil }
-        return fileHash(path)
+        return codeHash(path)
     }()
 
     private var helperInstalled: Bool {
@@ -255,6 +269,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         remaining = (resp?["remaining"] as? Int) ?? 0
         helperError = resp?["error"] as? String
 
+        // 助手报「缺输入监控」时直接切到修复态，省得先点一次屏蔽才知道
+        let errCode = (resp?["code"] as? Int) ?? 0
+        if errCode == -536870174 {
+            lastFailure = .notPermitted
+        } else if case .notPermitted = lastFailure {
+            lastFailure = .none
+        }
+
         let installedHash = installedHelperHash()
         outdated = connected && installedHash != nil && bundleHelperHash != nil && installedHash != bundleHelperHash
 
@@ -294,7 +316,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let size = (attrs?[.size] as? NSNumber)?.intValue ?? 0
         let stamp = "\(mtime)-\(size)"
         if stamp == cachedHelperStamp { return cachedHelperHash }
-        let hash = fileHash(installedHelperPath)
+        let hash = codeHash(installedHelperPath)
         cachedHelperStamp = stamp
         cachedHelperHash = hash
         return hash

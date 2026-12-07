@@ -79,6 +79,8 @@ open build/KBLock.app
 
 `build.sh` rebuilds the helper only when `Sources/helper.swift` changes, and never re-signs it with `--deep`, so upgrading the UI does not invalidate the Input Monitoring permission.
 
+**Recommended:** if your keychain holds a code-signing identity named `KBLock Dev Signing`, `build.sh` signs the helper with it and a fixed identifier (`com.local.kblock.helper`), so the Input Monitoring grant survives helper rebuilds. Without that identity the helper is ad-hoc signed, and every helper change means re-authorizing in System Settings.
+
 ## Usage
 
 | Task | How |

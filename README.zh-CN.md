@@ -79,6 +79,8 @@ open build/KBLock.app
 
 `build.sh` 只在 `Sources/helper.swift` 变化时才重编后台助手，并且不对它做 `--deep` 重签——这样升级 App 界面不会让「输入监控」授权失效。
 
+**建议先准备一张签名证书**：如果钥匙串里有名为 `KBLock Dev Signing` 的代码签名身份，`build.sh` 会用它加固定标识 `com.local.kblock.helper` 给助手签名，这样重新编译助手也不会让「输入监控」授权失效。没有这张证书时助手退回 ad-hoc 签名，每次改助手都要重新授权一次。
+
 ## 使用
 
 | 场景 | 操作 |
