@@ -111,6 +111,8 @@ final class Daemon {
     private var internalCount = 0
     private var externalCount = 0
     private var missingExternalTicks = 0
+    /// 这次屏蔽开始时是否检测到过外接键盘（决定断开后要不要自动恢复）
+    private var externalSeenDuringBlock = false
 
     func start() {
         startSocketServer { [weak self] cmd in
@@ -233,11 +235,8 @@ final class Daemon {
             lastErrorCode = 0
             return status(ok: false)
         }
-        guard externalCount > 0 else {
-            lastError = "没有检测到外接键盘，已拒绝屏蔽（防止把自己锁在外面）"
-            lastErrorCode = 0
-            return status(ok: false)
-        }
+        // 允许没有外接键盘时屏蔽：这种情况下只能靠鼠标/触控板点菜单栏图标恢复，
+        // 或由锁屏、睡眠、切换用户触发自动恢复。
 
         var errors: [String] = []
         let byDevice = tryDeviceSeize()
@@ -265,6 +264,8 @@ final class Daemon {
         lastError = nil
         lastErrorCode = 0
         permissionOK = true
+        externalSeenDuringBlock = externalCount > 0
+        missingExternalTicks = 0
         deadline = ttl > 0 ? Date().addingTimeInterval(TimeInterval(ttl)) : nil
         logLine("blocked via \(seizeMode ?? "?") (\(seizedDevices.count) device(s)), ttl=\(ttl)s")
         return status(ok: true)
@@ -286,6 +287,8 @@ final class Daemon {
         seizeManager = nil
         seizeMode = nil
         deadline = nil
+        externalSeenDuringBlock = false
+        missingExternalTicks = 0
         refresh()
     }
 
@@ -295,8 +298,11 @@ final class Daemon {
             missingExternalTicks = 0
             return
         }
-        if externalCount == 0 {
-            // 连续两个周期都看不到外接键盘才恢复，避免蓝牙瞬断误触发
+        if externalCount > 0 {
+            externalSeenDuringBlock = true
+            missingExternalTicks = 0
+        } else if externalSeenDuringBlock {
+            // 屏蔽期间接上过外接键盘：它断开后连续两个周期都没再出现才恢复，避免蓝牙瞬断误触发
             missingExternalTicks += 1
             if missingExternalTicks >= 2 {
                 lastError = "外接键盘已断开，自动恢复内置键盘"
@@ -304,7 +310,7 @@ final class Daemon {
             }
             return
         }
-        missingExternalTicks = 0
+        // 一开始就没有外接键盘的屏蔽：不做"外接断开即恢复"，否则刚屏蔽就会被自己解除
         if let dl = deadline, Date() >= dl {
             lastError = "已到自动恢复时间"
             unblock()

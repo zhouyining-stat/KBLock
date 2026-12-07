@@ -6,6 +6,7 @@ import IOKit.hid
 
 let kbSocketPath = "/var/run/kblock.sock"
 let autoKey = "autoMinutes"
+let noExternalWarnKey = "skipNoExternalWarning"
 let installedHelperPath = "/Library/PrivilegedHelperTools/com.kblock.helper"
 
 // MARK: - 小工具
@@ -306,7 +307,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // 外接键盘
         if externalNames.isEmpty {
-            deviceLine.title = "外接键盘：未检测到"
+            deviceLine.title = blocked
+                ? "外接键盘：未检测到"
+                : "外接键盘：未检测到（屏蔽后只能用鼠标/触控板恢复）"
         } else if externalNames.count == 1 {
             deviceLine.title = "外接键盘：\(externalNames[0])"
         } else {
@@ -444,6 +447,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func blockNow() {
+        // 没有外接键盘也允许屏蔽；先说明后果，之后用鼠标/触控板点菜单即可恢复
+        let hasExternal = !connectedKeyboards().filter { !$0.builtIn }.isEmpty
+        if !hasExternal,
+           !UserDefaults.standard.bool(forKey: noExternalWarnKey),
+           !confirmBlockWithoutExternal() {
+            return
+        }
+
         guard let resp = request(blockCommand()) else {
             lastFailure = .other("后台助手没有响应")
             showNotice("后台助手没有响应")
@@ -461,8 +472,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         } else {
             lastFailure = .none
+            if !hasExternal {
+                showNotice("已屏蔽内置键盘：用鼠标或触控板点菜单恢复")
+            }
         }
         refresh()
+    }
+
+    /// 无外接键盘时的确认框：纯鼠标操作，不需要敲键盘
+    private func confirmBlockWithoutExternal() -> Bool {
+        let a = NSAlert()
+        a.messageText = "没有检测到外接键盘"
+        a.informativeText = """
+        屏蔽后内置键盘完全无响应，只能用鼠标或触控板点菜单栏的 KBLock 图标恢复。
+        锁屏、睡眠、合盖、切换用户时仍会自动恢复。
+        """
+        a.addButton(withTitle: "继续屏蔽")
+        a.addButton(withTitle: "取消")
+        a.showsSuppressionButton = true
+        a.suppressionButton?.title = "以后不再提示"
+        NSApp.activate(ignoringOtherApps: true)
+        let ok = a.runModal() == .alertFirstButtonReturn
+        if ok, a.suppressionButton?.state == .on {
+            UserDefaults.standard.set(true, forKey: noExternalWarnKey)
+        }
+        return ok
     }
 
     private func blockCommand() -> String {
