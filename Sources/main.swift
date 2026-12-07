@@ -264,6 +264,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func refresh() {
         let resp = request("status")
+        let wasBlocked = blocked
         connected = resp != nil
         blocked = (resp?["blocked"] as? Bool) ?? false
         remaining = (resp?["remaining"] as? Int) ?? 0
@@ -279,6 +280,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let installedHash = installedHelperHash()
         outdated = connected && installedHash != nil && bundleHelperHash != nil && installedHash != bundleHelperHash
+
+        // 刚从"已屏蔽"变回"未屏蔽"：立刻清掉「已屏蔽…」的临时提示，
+        // 否则解除后菜单里还会挂着那条 20 秒的提示，看起来像没解除
+        if wasBlocked && !blocked {
+            noticeText = nil
+            noticeUntil = nil
+        }
 
         // 助手侧的错误只在新出现时提示一次（例如自动恢复了，说明原因）
         if let e = helperError, !e.isEmpty, e != lastSeenHelperError {
