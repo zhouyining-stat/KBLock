@@ -597,14 +597,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         a.informativeText = """
         1. 系统设置 → 隐私与安全性 → 输入监控
         2. 打开 kblock-helper 的开关
-           （列表里没有就点 +，按 Cmd+Shift+G 输入：
+           （列表里没有就点 +，按 Cmd+Shift+G 粘贴路径：
             /Library/PrivilegedHelperTools/com.kblock.helper）
-        3. 勾好后回来点「已勾选，继续」
+        3. 如果列表里有 kblock-helper 却一直不生效，
+           那条是旧版本的记录：选中按 − 删掉，再按第 2 步重新添加
+        4. 勾好后回来点「已勾选，继续」
         """
         a.addButton(withTitle: "已勾选，继续")
+        a.addButton(withTitle: "复制助手路径")
         a.addButton(withTitle: "取消")
         NSApp.activate(ignoringOtherApps: true)
-        guard a.runModal() == .alertFirstButtonReturn else { return }
+
+        // 「复制助手路径」不关闭窗口，方便直接 Cmd+Shift+G 粘贴
+        var proceed = false
+        while true {
+            let r = a.runModal()
+            if r == .alertSecondButtonReturn {
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.setString(installedHelperPath, forType: .string)
+                continue
+            }
+            proceed = (r == .alertFirstButtonReturn)
+            break
+        }
+        guard proceed else { return }
 
         if runAdmin("/bin/launchctl kickstart -k system/com.kblock.helper") {
             Thread.sleep(forTimeInterval: 0.8)

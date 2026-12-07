@@ -148,6 +148,8 @@ tail -f /var/log/kblock.log      # 助手日志（独占结果、错误码）
 | `0xE00002C5` | `kIOReturnExclusiveAccess` | 设备被别的程序独占（如 Karabiner），先退出它 |
 | `0xE00002C1` | `kIOReturnNotPrivileged` | 助手不是以 root 运行，检查 LaunchDaemon |
 
+> **升级 KBLock 后明明开着「输入监控」却报 `kIOReturnNotPermitted`**：授权是绑在助手这个二进制上的，而助手是 ad-hoc 签名，重新编译就换了 hash。系统设置里那条仍然显示为开，但对新二进制无效。在「隐私与安全性 → 输入监控」里选中 `kblock-helper` 按 **−** 删掉，再回 App 点「修复…」触发新的授权弹窗（没弹窗就用 **+** 手动添加）。App 的修复弹窗里有「复制助手路径」按钮可直接复制。
+
 万一键盘没恢复，用触控板点菜单栏图标即可；命令行兜底：
 
 ```bash

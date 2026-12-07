@@ -148,6 +148,8 @@ Common error codes:
 | `0xE00002C5` | `kIOReturnExclusiveAccess` | Another process already seizes the device (e.g. Karabiner); quit it first |
 | `0xE00002C1` | `kIOReturnNotPrivileged` | The helper is not running as root; check the LaunchDaemon |
 
+> **After upgrading KBLock and seeing `kIOReturnNotPermitted` even though Input Monitoring is on:** the grant is bound to the helper binary, and the helper is ad-hoc signed, so a new build has a new hash. The old row in System Settings still looks enabled but no longer applies. Select `kblock-helper` in Privacy & Security → Input Monitoring and press `−` to remove it, then click "Fix…" in the app to trigger a fresh prompt (add it with `+` if no prompt appears). The app's fix dialog has a "Copy helper path" button for this.
+
 If the keyboard ever fails to come back, click the menu bar icon with the trackpad. Command-line fallback:
 
 ```bash
